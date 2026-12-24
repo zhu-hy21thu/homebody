@@ -10,14 +10,16 @@ import pytest
 
 from homebody.session.settings import Agent
 from homebody.vlm import api, provider
-from homebody.vlm.api import ClaudeApi, OpenAiApi
+from homebody.vlm.api import ClaudeApi, DeepSeekApi, OpenAiApi
 from homebody.vlm.provider import Cancelled, ProviderError
 
 PNG = (b"\x89PNG\r\n\x1a\n" + bytes(16))
 DECISION = {"text": "Nothing left to do.", "skill": "done", "arguments_json": "{}"}
-REPLIES = {ClaudeApi: {"content": [{"type": "tool_use", "name": "decide", "input": DECISION}]},
+REPLIES = {DeepSeekApi: {"choices": [{"message": {"content": json.dumps(DECISION)}}]},
+           ClaudeApi: {"content": [{"type": "tool_use", "name": "decide", "input": DECISION}]},
            OpenAiApi: {"choices": [{"message": {"content": json.dumps(DECISION)}}]}}
-PROVIDERS = [(ClaudeApi, "ANTHROPIC_API_KEY"), (OpenAiApi, "OPENAI_API_KEY")]
+PROVIDERS = [(ClaudeApi, "ANTHROPIC_API_KEY"), (OpenAiApi, "OPENAI_API_KEY"),
+             (DeepSeekApi, "DEEPSEEK_API_KEY")]
 
 
 def fake_transport(monkeypatch, reply, status=200, delay=.05):
@@ -96,6 +98,24 @@ def test_claude_api_forces_the_decision_tool_and_attaches_the_images(tmp_path, m
     assert recorded["messages"][0]["content"][0]["source"] == {"file": "observation-0.png"}
     assert json.loads((tmp_path / "attempt/status.json").read_text())["status"] == "ok"
     assert ticks
+
+
+@pytest.mark.parametrize("mode, switch", [("thinking", "enabled"), ("nonthinking", "disabled")])
+def test_deepseek_flash_mode_and_images(tmp_path, monkeypatch, mode, switch):
+    from homebody.vlm.catalog import make
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k-test")
+    calls = fake_transport(monkeypatch, REPLIES[DeepSeekApi])
+    decision = make(Agent(model=f"deepseek-flash-{mode}")).generate(
+        "task", images=images(tmp_path, 4), names=("pick", "done"), attempt=tmp_path / "attempt",
+        tick=lambda: None, cancelled=lambda: False)
+    assert decision.skill == "done"
+    url, headers, body, _ = calls[0]
+    assert url == DeepSeekApi.URL and headers["Authorization"] == "Bearer k-test"
+    assert body["model"] == "deepseek-flash" and body["thinking"] == {"type": switch}
+    assert body["response_format"] == {"type": "json_object"}
+    parts = body["messages"][0]["content"]
+    assert [p["type"] for p in parts] == ["image_url"] * 4 + ["text"]
+    assert "arguments_json" in parts[-1]["text"]
 
 
 def test_openai_api_requests_a_strict_schema_and_parses_the_content(tmp_path, monkeypatch):

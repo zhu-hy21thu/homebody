@@ -108,6 +108,8 @@ MODELS = {
     "sonnet-api": ("claude-api", "claude-sonnet-5-5", None),
     "haiku": ("claude-code", "claude-haiku-4-5-20251001", "high"),
     "haiku-api": ("claude-api", "claude-haiku-4-5-20251001", None),
+    "deepseek-flash-thinking": ("deepseek-api", "deepseek-flash", None),
+    "deepseek-flash-nonthinking": ("deepseek-api", "deepseek-flash", None),
 }
 
 

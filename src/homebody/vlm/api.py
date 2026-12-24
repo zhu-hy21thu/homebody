@@ -1,4 +1,4 @@
-"""One structured decision per turn from the Anthropic or OpenAI API. The key comes from the environment."""
+"""One structured decision per turn from a model API. The key comes from the environment."""
 import json
 import os
 from collections.abc import Callable
@@ -76,14 +76,27 @@ class OpenAiApi:
                  attempt: Path, tick: Callable[[], None], cancelled: Callable[[], bool]) -> Decision:
         headers = {"Authorization": f"Bearer {key(self.KEY)}", "content-type": "application/json"}
         body = self.request(prompt, images, names)
-        reply = run_request("OpenAI API", self.URL, headers, body, prompt=prompt, attempt=attempt,
+        reply = run_request(f"{self.LABEL} API", self.URL, headers, body, prompt=prompt, attempt=attempt,
                             timeout=self.settings.timeout, tick=tick, cancelled=cancelled,
                             redacted=redact(body, images))
         try:
             content = reply["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"OpenAI API returned no decision: {json.dumps(reply)[:500]}") from exc
+            raise ProviderError(f"{self.LABEL} API returned no decision: {json.dumps(reply)[:500]}") from exc
         return Decision.parse(content, names)
+
+
+class DeepSeekApi(OpenAiApi):
+    """Flash accepts image inputs and JSON mode. Decision.parse validates the result."""
+    URL = "https://api.deepseek.com/chat/completions"
+    LABEL, KEY = "DeepSeek", "DEEPSEEK_API_KEY"
+
+    def request(self, prompt: str, images: tuple[Path, ...], names: tuple[str, ...]) -> dict:
+        prompt += '\nReturn only JSON matching this schema. arguments_json must be a string.\n' + json.dumps(schema(names))
+        body = super().request(prompt, images, names)
+        body["response_format"] = {"type": "json_object"}
+        body["thinking"] = {"type": "enabled" if self.settings.model == "deepseek-flash-thinking" else "disabled"}
+        return body
 
 
 def redact(body: dict, images: tuple[Path, ...]) -> dict:
